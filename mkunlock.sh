@@ -20,6 +20,11 @@ ROOTPART="vtbd0p4"
 ROOT_HASH=$(grep "^root:" /etc/master.passwd | awk -F: '{print $2}')
 ZFS_POOL="tank"
 ZFS_ROOT="ROOT"
+# The MFS runs no resolver, and the host's resolv.conf usually points at a
+# local one (unbound on 127.0.0.1) that is not running in the MFS nor in the
+# chroot. This public resolver goes in the MFS's resolv.conf, and enter.sh
+# lays that file over the chroot's for the session only (see enter.sh).
+MFS_RESOLVER="1.1.1.1"
 
 # Local overrides — sourced if present (gitignored). Anything settable above
 # or any of the MFS_* network vars (see Network config below) can be set
@@ -69,7 +74,7 @@ ln $WORKDIR/sbin/sh $WORKDIR/bin/sh
 echo ">>> Copying some stuff from the host..."
 cp -v /usr/share/misc/termcap* $WORKDIR/usr/share/misc
 cp -v /etc/login.conf $WORKDIR/etc
-cp -v /etc/resolv.conf $WORKDIR/etc
+echo "nameserver $MFS_RESOLVER" > "$WORKDIR/etc/resolv.conf"
 
 # 3. dropbear, geli and shlibs
 DROPBEAR_BIN=$(which dropbear)
@@ -307,6 +312,12 @@ if [ \$? -ne 0 ]; then
   exit 1
 fi
 
+# Before /ufsboot goes away: mount may need to kldload nullfs from /boot.
+# A nullfs mount, not an edit: the system's own resolv.conf is never touched,
+# and the overlay dies with the MFS whatever way the session ends.
+echo ">>> Overlaying the MFS resolv.conf (nameserver $MFS_RESOLVER) on the chroot's..."
+mount -t nullfs /etc/resolv.conf "\$MOUNTPOINT/etc/resolv.conf"
+
 echo ">>> Re-mounting /boot in chroot..."
 umount /ufsboot
 mount /dev/$BOOTPART "\$MOUNTPOINT/ufsboot"
@@ -322,6 +333,9 @@ chroot "\$MOUNTPOINT" /rescue/sh
 
 echo ">>> Unmounting devfs..."
 umount "\$MOUNTPOINT/dev"
+
+echo ">>> Removing the resolv.conf overlay..."
+umount "\$MOUNTPOINT/etc/resolv.conf"
 
 echo ">>> Re-mounting boot here..."
 umount "\$MOUNTPOINT/ufsboot"
